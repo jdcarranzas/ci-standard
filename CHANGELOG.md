@@ -8,3 +8,27 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · Versiona
 - `STANDARD.md` v1: perfiles explore/tool/service, pipeline de 10 etapas, reproducibilidad, higiene, forma de trabajo, contrato de
   métricas.
 - Borrador del esquema `portfolio-metrics/v1`.
+- `python.yml` (reusable): `hygiene` → `format` → `lint` → `types` → `test` → `regression` → `build` → `scan` → `publish`, y
+  `metrics` al final. Inputs: `profile`, `python-version`, `working-directory`, `coverage-min`, `max-module-lines`, `publish`,
+  `standard-ref`, `report-only` (CS-01…CS-04).
+- `scripts/`: chequeos de README, archivos > 5 MB, tamaño de módulos, `metrics.py` (arma y valida `portfolio-metrics.json`) y
+  `verify_self_test.py`.
+- `self-test.yml` con 11 fixtures en `tests/fixtures/` (uno pasa; cada otro falla exactamente en su gate).
+
+### Ajustes de la adopción piloto (CS-05, `journey-analytics`)
+Medido en los runs reales; lo que hubo que cambiar respecto de las historias o del primer diseño:
+- **`publish` no declara `permissions`.** Pedir `packages: write` en el job anidado hace que el run del repo que llama termine en
+  `startup_failure` si su `ci.yml` no lo concede, aunque `publish` no corra (perfil tool). Ahora hereda el token: los repos
+  **service** deben poner `permissions: { contents: read, packages: write }` en su `ci.yml`.
+- **uv fijado** (`0.13.14`, la misma de la imagen `ghcr.io/astral-sh/uv` de los Dockerfiles). Sin `version`, `setup-uv` avisaba
+  "Falling back to latest" en repos sin `required-version`.
+- **`standard-ref` debe coincidir con el `@ref` de `uses:`.** Un workflow reusable no sabe con qué ref lo llamaron, así que los
+  scripts del estándar se buscan en `standard-ref` (default `v1`). Mientras se prueba una rama, se pasan ambos.
+- **Cobertura del contrato = `line-rate` de `coverage.xml`.** Con `branch = true` la terminal de pytest-cov muestra el total con
+  ramas (95 % en el piloto) y el contrato la de líneas (0.9686). Se deja así y se documenta.
+- **Un repo `tool` necesita `Dockerfile`** para pasar `build`: el piloto no tenía; se agregó (multi-stage, base por digest, no root).
+- **`report-only` (solo self-test).** Un job que llama a un workflow reusable no admite `continue-on-error`; los fixtures que deben
+  fallar corren con `report-only: true` y cada job publica `pass/fail/warn` como output para que `verify` lo compare.
+- El piloto pasó todos los gates al primer run: golden `ALL IDENTICAL` + determinismo en `regression`, 98 tests, imagen de
+  171.6 MB sin CVE críticas con arreglo, `portfolio-metrics.json` válido. Su CI local (golden + determinismo como jobs propios y el
+  artefacto con las tablas del run) queda cubierto por `just regression`; el artefacto de tablas se pierde.

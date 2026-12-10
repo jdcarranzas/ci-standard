@@ -16,12 +16,35 @@ automatically; breaking changes ship as a new major version and each repo migrat
 ## How to use it
 
 ```yaml
+# .github/workflows/ci.yml
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read           # service: add `packages: write` (publish to GHCR)
 jobs:
   ci:
     uses: jdcarranzas/ci-standard/.github/workflows/python.yml@v1
     with:
       profile: tool        # explore | tool | service
+    secrets: inherit
 ```
+
+The repo provides: `uv.lock`, a README with the five sections, `.gitignore`, and for tool/service a `Dockerfile` and a
+`justfile` with a `regression` recipe. Optional: `metrics.extra.json` (`evals`, `graph`, `extra`) merged into
+`portfolio-metrics.json`.
+
+| Input | Default | |
+|---|---|---|
+| `profile` | — | `explore` runs hygiene, format and tests (if any); `tool` adds lint, types, regression, build, scan (warning), metrics; `service` makes scan fail and publishes to GHCR on `main` and `v*` tags |
+| `python-version` | `3.12` | |
+| `working-directory` | `.` | Project folder inside the repo |
+| `coverage-min` | `0` | Minimum coverage in percent |
+| `max-module-lines` | `400` | Warning threshold |
+| `publish` | `true` | service only |
+| `standard-ref` | `v1` | Must match the `@ref` in `uses:` (the workflow cannot see it) |
 
 ## How it's tested
 
