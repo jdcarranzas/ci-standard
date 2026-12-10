@@ -78,6 +78,10 @@ def vuln(root: Path) -> None:
     _write(root / "Dockerfile", dockerfile)
 
 
+def metrics(root: Path) -> None:
+    _write(root / "metrics.extra.json", '{"unknown_key": 1}\n')
+
+
 VARIANTS: dict[str, tuple[str, str, Callable[[Path], None]]] = {
     "python-tool-secret": ("tool", "hygiene", secret),
     "python-tool-bigfile": ("tool", "hygiene", bigfile),
@@ -88,6 +92,7 @@ VARIANTS: dict[str, tuple[str, str, Callable[[Path], None]]] = {
     "python-tool-test": ("tool", "test", test),
     "python-tool-regression": ("tool", "regression", regression),
     "python-service-vuln": ("service", "scan", vuln),
+    "python-tool-metrics": ("tool", "metrics", metrics),
 }
 
 
