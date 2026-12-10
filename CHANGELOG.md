@@ -4,6 +4,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · Versiona
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-10
+
 ### Added
 - `STANDARD.md` v1: perfiles explore/tool/service, pipeline de 10 etapas, reproducibilidad, higiene, forma de trabajo, contrato de
   métricas.
