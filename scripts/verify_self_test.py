@@ -1,0 +1,69 @@
+"""Self-test: checks that each fixture passed or failed exactly at the expected gate.
+
+Reads the `needs` context of the self-test workflow (env NEEDS, JSON) and tests/fixtures/expected.json.
+Each self-test job id is the fixture name without the `python-tool-` / `python-service-` prefix.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+GATES = ("hygiene", "format", "lint", "types", "test", "regression", "build", "scan", "publish", "metrics")
+OK_VALUES = {"pass", "warn", "n/a", ""}
+EXPECTED = Path(__file__).parents[1] / "tests" / "fixtures" / "expected.json"
+
+
+def job_id(fixture: str) -> str:
+    return fixture.split("-", 2)[2]
+
+
+def check_fixture(fixture: str, expected_gate: str | None, job: dict[str, object]) -> list[str]:
+    outputs = job.get("outputs") or {}
+    assert isinstance(outputs, dict)
+    gates = {g: str(outputs.get(g, "")) for g in GATES}
+    errors: list[str] = []
+    if expected_gate is None:
+        if job.get("result") != "success":
+            errors.append(f"{fixture}: expected success, job result was {job.get('result')}")
+        errors += [f"{fixture}: gate {g} = {v}" for g, v in gates.items() if v not in OK_VALUES]
+        return errors
+    if gates[expected_gate] != "fail":
+        errors.append(f"{fixture}: expected {expected_gate} = fail, got '{gates[expected_gate]}'")
+    for gate in GATES[: GATES.index(expected_gate)]:
+        if gates[gate] not in OK_VALUES:
+            errors.append(f"{fixture}: gate {gate} = {gates[gate]} before the expected failure at {expected_gate}")
+    return errors
+
+
+def verify(needs: dict[str, dict[str, object]], expected: dict[str, dict[str, str | None]]) -> list[str]:
+    errors: list[str] = []
+    checked = 0
+    for fixture, spec in expected.items():
+        job = needs.get(job_id(fixture))
+        if job is None:
+            continue  # fixture not wired in this version of the self-test
+        checked += 1
+        fixture_errors = check_fixture(fixture, spec["fails_at"], job)
+        errors += fixture_errors
+        want = "pass" if spec["fails_at"] is None else f"fail at {spec['fails_at']}"
+        print(f"{'OK' if not fixture_errors else 'BAD':>3} {fixture}: expected {want}")
+    if checked == 0:
+        errors.append("no fixture was checked")
+    return errors
+
+
+def main() -> int:
+    needs = json.loads(os.environ["NEEDS"])
+    expected = json.loads(EXPECTED.read_text(encoding="utf-8"))
+    errors = verify(needs, expected)
+    for error in errors:
+        print(f"::error::{error}")
+    print("self-test: OK" if not errors else f"self-test: {len(errors)} error(s)")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

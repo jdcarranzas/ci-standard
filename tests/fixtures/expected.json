@@ -1,0 +1,42 @@
+{
+  "python-tool-ok": {
+    "profile": "tool",
+    "fails_at": null
+  },
+  "python-tool-secret": {
+    "profile": "tool",
+    "fails_at": "hygiene"
+  },
+  "python-tool-bigfile": {
+    "profile": "tool",
+    "fails_at": "hygiene"
+  },
+  "python-tool-readme": {
+    "profile": "tool",
+    "fails_at": "hygiene"
+  },
+  "python-tool-format": {
+    "profile": "tool",
+    "fails_at": "format"
+  },
+  "python-tool-lint": {
+    "profile": "tool",
+    "fails_at": "lint"
+  },
+  "python-tool-types": {
+    "profile": "tool",
+    "fails_at": "types"
+  },
+  "python-tool-test": {
+    "profile": "tool",
+    "fails_at": "test"
+  },
+  "python-tool-regression": {
+    "profile": "tool",
+    "fails_at": "regression"
+  },
+  "python-service-vuln": {
+    "profile": "service",
+    "fails_at": "scan"
+  }
+}
