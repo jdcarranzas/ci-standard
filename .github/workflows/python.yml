@@ -469,9 +469,9 @@ jobs:
       ${{ !cancelled() && needs.scan.result == 'success' && inputs.profile == 'service' && inputs.publish
       && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+    # Sin `permissions`: hereda el token del ci.yml que llama. Un job anidado que pide `packages: write` hace fallar
+    # el run al arrancar (startup_failure) en todo repo que no lo conceda, aunque el job nunca corra. Los repos
+    # service conceden `packages: write` en su ci.yml (ver README).
     outputs:
       result: ${{ steps.result.outputs.result }}
       ref: ${{ steps.push.outputs.ref }}
