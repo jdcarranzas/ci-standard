@@ -53,6 +53,8 @@ on:
         value: ${{ jobs.scan.outputs.result }}
       publish:
         value: ${{ jobs.publish.outputs.result }}
+      metrics:
+        value: ${{ jobs.metrics.outputs.result }}
 
 jobs:
   hygiene:
@@ -509,6 +511,83 @@ jobs:
         if: always()
         env:
           OUTCOMES: ${{ steps.push.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  metrics:
+    needs: [hygiene, format, lint, types, test, regression, build, scan, publish]
+    if: ${{ !cancelled() && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      STD_REF: ${{ inputs.standard-ref }}
+      WORKDIR: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Standard scripts
+        working-directory: .
+        run: |
+          if [ "$GITHUB_REPOSITORY" = "jdcarranzas/ci-standard" ]; then
+            echo "STD=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          else
+            dest="$RUNNER_TEMP/ci-standard"
+            git init -q "$dest" && git -C "$dest" fetch -q --depth 1 https://github.com/jdcarranzas/ci-standard "$STD_REF"
+            git -C "$dest" checkout -q FETCH_HEAD
+            echo "STD=$dest" >> "$GITHUB_ENV"
+          fi
+      - name: Artifact suffix
+        id: suffix
+        run: |
+          suffix=""
+          [ "$WORKDIR" != "." ] && suffix="-$(printf '%s' "$WORKDIR" | tr -c 'A-Za-z0-9_' '-')"
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+      - name: Test reports
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-reports${{ steps.suffix.outputs.suffix }}
+          path: ${{ runner.temp }}/reports
+      - name: portfolio-metrics.json (built and validated against the schema)
+        id: metrics
+        continue-on-error: ${{ inputs.report-only }}
+        env:
+          PROFILE: ${{ inputs.profile }}
+          GATES: >-
+            {"lint": "${{ needs.lint.outputs.result }}", "types": "${{ needs.types.outputs.result }}",
+            "regression": "${{ needs.regression.outputs.result }}", "scan": "${{ needs.scan.outputs.result }}"}
+          IMAGE_REF: ${{ needs.publish.outputs.ref }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest || needs.build.outputs.image-id }}
+          IMAGE_SIZE_MB: ${{ needs.build.outputs.size-mb }}
+        run: |
+          extra=()
+          [ -f metrics.extra.json ] && extra=(--extra metrics.extra.json)
+          uv run --no-project --with "jsonschema>=4.23,<5" python "$STD/scripts/metrics.py" \
+            --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --profile "$PROFILE" --standard-version "$STD_REF" \
+            --gates "$GATES" --junit "$RUNNER_TEMP/reports/junit.xml" --coverage "$RUNNER_TEMP/reports/coverage.xml" \
+            --image-ref "$IMAGE_REF" --image-digest "$IMAGE_DIGEST" --image-size-mb "$IMAGE_SIZE_MB" \
+            "${extra[@]}" --out "$RUNNER_TEMP/portfolio-metrics.json"
+      - name: Upload portfolio-metrics
+        if: ${{ steps.metrics.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portfolio-metrics${{ steps.suffix.outputs.suffix }}
+          path: ${{ runner.temp }}/portfolio-metrics.json
+          retention-days: 90
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.metrics.outcome }}
         run: |
           result=pass
           for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done

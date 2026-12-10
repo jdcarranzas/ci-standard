@@ -38,5 +38,9 @@
   "python-service-vuln": {
     "profile": "service",
     "fails_at": "scan"
+  },
+  "python-tool-metrics": {
+    "profile": "tool",
+    "fails_at": "metrics"
   }
 }

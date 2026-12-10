@@ -104,8 +104,16 @@ jobs:
       publish: false
       report-only: true
 
+  metrics:
+    uses: ./.github/workflows/python.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/python-tool-metrics
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
   verify:
-    needs: [ok, secret, bigfile, readme, format, lint, types, test, regression, vuln]
+    needs: [ok, secret, bigfile, readme, format, lint, types, test, regression, vuln, metrics]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
