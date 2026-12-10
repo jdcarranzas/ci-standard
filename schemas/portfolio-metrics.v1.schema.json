@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jdcarranzas/ci-standard/schemas/portfolio-metrics.v1.schema.json",
+  "title": "portfolio-metrics v1",
+  "description": "Métricas que cada repo publica en su CI para la página del portafolio.",
+  "type": "object",
+  "required": ["schema", "repo", "commit", "generated_at", "profile", "quality"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "portfolio-metrics/v1" },
+    "repo": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "standard_version": { "type": "string" },
+    "profile": { "enum": ["explore", "tool", "service"] },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tests": { "type": "integer", "minimum": 0 },
+        "coverage": { "type": "number", "minimum": 0, "maximum": 1 },
+        "lint": { "$ref": "#/$defs/gate" },
+        "types": { "$ref": "#/$defs/gate" },
+        "regression": { "$ref": "#/$defs/gate" },
+        "scan": { "$ref": "#/$defs/gate" }
+      }
+    },
+    "evals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "value"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "value": { "type": "number" },
+          "dataset": { "type": "string" },
+          "higher_is_better": { "type": "boolean", "default": true }
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "required": ["ref", "digest"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": { "type": "string" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "size_mb": { "type": "number", "minimum": 0 }
+      }
+    },
+    "graph": {
+      "type": "object",
+      "required": ["nodes", "edges"],
+      "additionalProperties": false,
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["id", "label"], "additionalProperties": false,
+            "properties": { "id": { "type": "string" }, "label": { "type": "string" }, "main": { "type": "boolean" } }
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["from", "to"], "additionalProperties": false,
+            "properties": { "from": { "type": "string" }, "to": { "type": "string" }, "label": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "extra": { "type": "object", "description": "Métricas propias del proyecto (p. ej. verdad plantada recuperada)." }
+  },
+  "$defs": {
+    "gate": { "enum": ["pass", "fail", "warn", "planned", "n/a"] }
+  }
+}
