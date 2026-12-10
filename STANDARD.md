@@ -51,6 +51,8 @@ on:
   push: { branches: [main] }
   pull_request:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   ci:
     uses: jdcarranzas/ci-standard/.github/workflows/python.yml@v1
@@ -59,6 +61,43 @@ jobs:
       python-version: "3.12"
     secrets: inherit
 ```
+
+Un repo **service** concede además `packages: write`, que usa `publish` para subir la imagen a GHCR:
+
+```yaml
+permissions:
+  contents: read
+  packages: write
+jobs:
+  ci:
+    uses: jdcarranzas/ci-standard/.github/workflows/python.yml@v1
+    with:
+      profile: service
+    secrets: inherit
+```
+
+Por qué en el `ci.yml` y no en el job: un job de un workflow reutilizable que **pide** un permiso que el `ci.yml` no concede
+hace fallar el run entero al arrancar (`startup_failure`), aunque ese job no llegue a correr. Por eso `publish` no declara
+permisos y hereda los del `ci.yml`; en tool y explore basta con `contents: read`.
+
+**`standard-ref`.** Un workflow reutilizable no sabe con qué `@ref` lo llamaron, así que baja los scripts del estándar
+(`scripts/`) del ref que dice el input `standard-ref` (default `v1`). Regla: `standard-ref` = el `@ref` de `uses:`. Con `@v1`
+no hay que pasarlo. Para probar una rama del estándar en un repo se cambian **los dos**, en una rama de prueba de ese repo:
+
+```yaml
+    uses: jdcarranzas/ci-standard/.github/workflows/python.yml@<rama>
+    with:
+      profile: tool
+      standard-ref: <rama>
+```
+
+**Lo que el repo debe traer** para que los gates pasen:
+
+| Perfil | Archivos |
+|---|---|
+| todos | Lockfile, `.gitignore`, README con las 5 secciones (§5) |
+| tool, service | `justfile` con la receta `regression` (etapa 6) y `Dockerfile` (lo construye `build`; sin él, `build` falla) |
+| opcional | `metrics.extra.json` con `evals`, `graph` o `extra`: se suma a `portfolio-metrics.json` (§9) |
 
 Etapas, en orden. Cada una es un job con nombre fijo (la página del portafolio los lee por nombre):
 
@@ -77,8 +116,12 @@ Etapas, en orden. Cada una es un job con nombre fijo (la página del portafolio 
 
 Reglas del pipeline:
 
-- **Un solo comando de verificación:** `just check` corre localmente lo mismo que CI (etapas 1–6). CI, agentes y yo usamos el
-  mismo comando. `just` funciona igual en Windows, macOS y Linux.
+- **Un solo comando de verificación:** `just check` corre localmente lo mismo que CI (etapas 1–6): en tool y service incluye
+  `regression`. CI, agentes y yo usamos el mismo comando. `just` funciona igual en Windows, macOS y Linux. Las etapas 7–10
+  (imagen y métricas) solo corren en CI.
+- **Cobertura del contrato:** `quality.coverage` es el `line-rate` de `coverage.xml` (solo líneas). Si el repo mide ramas
+  (`branch = true`), el total que imprime pytest-cov en la terminal incluye ramas y puede ser menor; el gate `coverage-min`
+  usa el total de pytest-cov.
 - Los jobs pesados (evals con LLM, benchmarks, suites completas) van en workflows aparte con `workflow_dispatch` y/o `schedule`.
 - Ningún job de CI llama a servicios pagos ni a LLMs reales. Los secretos solo se usan en workflows manuales o programados.
 - Acciones de terceros fijadas por SHA, no por tag.
