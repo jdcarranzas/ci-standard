@@ -4,6 +4,17 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · Versiona
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-10
+
+Solo documentación: ningún workflow, script ni esquema cambia.
+
+### Changed
+- `STANDARD.md` §3 recoge las lecciones del piloto (CS-07): `ci.yml` de un repo **service** con
+  `permissions: { contents: read, packages: write }` y por qué va en el `ci.yml` y no en el job (`startup_failure`);
+  `standard-ref` = `@ref` de `uses:` y cómo probar una rama del estándar; qué archivos debe traer el repo por perfil
+  (`Dockerfile` en tool/service); `just check` = etapas 1–6 con `regression`; cobertura del contrato = `line-rate` de
+  `coverage.xml`.
+
 ## [1.0.0] - 2026-12-10
 
 ### Added
