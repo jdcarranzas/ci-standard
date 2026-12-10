@@ -53,4 +53,6 @@ must fail at each gate.
 
 ## Project status
 
-v0 — standard written; reusable workflows in progress (see `docs/historias/`).
+**v1.0.0** (tag `v1` moves with compatible releases). `python.yml` implements all ten stages; the self-test covers one
+passing fixture and one failing fixture per gate. Pilot: `journey-analytics` (profile tool). Not yet: workflows for Node and R,
+and a `service` repo publishing to GHCR for real. See [`CHANGELOG.md`](CHANGELOG.md).
