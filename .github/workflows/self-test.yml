@@ -87,8 +87,25 @@ jobs:
       standard-ref: ${{ github.sha }}
       report-only: true
 
+  regression:
+    uses: ./.github/workflows/python.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/python-tool-regression
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  vuln:
+    uses: ./.github/workflows/python.yml
+    with:
+      profile: service
+      working-directory: tests/fixtures/python-service-vuln
+      standard-ref: ${{ github.sha }}
+      publish: false
+      report-only: true
+
   verify:
-    needs: [ok, secret, bigfile, readme, format, lint, types, test]
+    needs: [ok, secret, bigfile, readme, format, lint, types, test, regression, vuln]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:

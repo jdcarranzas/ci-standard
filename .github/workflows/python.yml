@@ -26,6 +26,10 @@ on:
         description: "Ref of jdcarranzas/ci-standard whose scripts are used (keep it equal to the @ref of uses:)"
         type: string
         default: "v1"
+      publish:
+        description: "service only: push the image to GHCR on main and on v* tags"
+        type: boolean
+        default: true
       report-only:
         description: "Self-test only: gates report pass/fail as outputs instead of failing the job"
         type: boolean
@@ -41,6 +45,14 @@ on:
         value: ${{ jobs.types.outputs.result }}
       test:
         value: ${{ jobs.test.outputs.result }}
+      regression:
+        value: ${{ jobs.regression.outputs.result }}
+      build:
+        value: ${{ jobs.build.outputs.result }}
+      scan:
+        value: ${{ jobs.scan.outputs.result }}
+      publish:
+        value: ${{ jobs.publish.outputs.result }}
 
 jobs:
   hygiene:
@@ -303,5 +315,201 @@ jobs:
         run: |
           result=pass
           [ "$FOUND" = "false" ] && result=n/a
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  regression:
+    needs: test
+    if: ${{ !cancelled() && needs.test.result == 'success' && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ inputs.python-version }}
+          enable-cache: true
+          cache-dependency-glob: ${{ inputs.working-directory }}/uv.lock
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - run: uv sync --locked
+      - name: just regression
+        id: regression
+        continue-on-error: ${{ inputs.report-only }}
+        run: |
+          if just --summary 2>/dev/null | tr ' ' '\n' | grep -qx regression; then
+            just regression
+          else
+            echo "::error::The justfile has no 'regression' recipe (required in tool/service)"
+            exit 1
+          fi
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.regression.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: regression
+    if: ${{ !cancelled() && needs.regression.result == 'success' && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+      suffix: ${{ steps.suffix.outputs.suffix }}
+      image-id: ${{ steps.build.outputs.imageid }}
+      size-mb: ${{ steps.size.outputs.size-mb }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      WORKDIR: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Artifact suffix
+        id: suffix
+        run: |
+          suffix=""
+          [ "$WORKDIR" != "." ] && suffix="-$(printf '%s' "$WORKDIR" | tr -c 'A-Za-z0-9_' '-')"
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: docker build (multi-stage)
+        id: build
+        continue-on-error: ${{ inputs.report-only }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ inputs.working-directory }}
+          tags: ci-image:${{ github.sha }}
+          outputs: type=docker,dest=${{ runner.temp }}/image.tar
+          cache-from: type=gha,scope=build${{ steps.suffix.outputs.suffix }}
+          cache-to: type=gha,mode=max,scope=build${{ steps.suffix.outputs.suffix }}
+      - name: Image size
+        id: size
+        if: ${{ steps.build.outcome == 'success' }}
+        run: |
+          docker load -q -i "$RUNNER_TEMP/image.tar"
+          bytes=$(docker image inspect "ci-image:$GITHUB_SHA" --format '{{.Size}}')
+          echo "size-mb=$(python3 -c "print(round($bytes / 1048576, 1))")" | tee -a "$GITHUB_OUTPUT"
+      - name: Image artifact
+        if: ${{ steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image${{ steps.suffix.outputs.suffix }}
+          path: ${{ runner.temp }}/image.tar
+          retention-days: 1
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.build.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  scan:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.result == 'pass' && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image${{ needs.build.outputs.suffix }}
+          path: ${{ runner.temp }}/image
+      - name: Trivy (CRITICAL, fixable)
+        id: trivy
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/image/image.tar
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Result
+        id: result
+        if: always()
+        env:
+          TRIVY: ${{ steps.trivy.outcome }}
+          PROFILE: ${{ inputs.profile }}
+          REPORT_ONLY: ${{ inputs.report-only }}
+        run: |
+          result=pass
+          if [ "$TRIVY" != "success" ]; then
+            if [ "$PROFILE" = "service" ]; then result=fail; else result=warn; echo "::warning::Critical vulnerabilities (warning in tool)"; fi
+          fi
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+          if [ "$result" = "fail" ] && [ "$REPORT_ONLY" != "true" ]; then
+            echo "::error::Critical vulnerabilities in the image (fail in service)"
+            exit 1
+          fi
+
+  publish:
+    needs: [build, scan]
+    if: >-
+      ${{ !cancelled() && needs.scan.result == 'success' && inputs.profile == 'service' && inputs.publish
+      && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+      ref: ${{ steps.push.outputs.ref }}
+      digest: ${{ steps.push.outputs.digest }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image${{ needs.build.outputs.suffix }}
+          path: ${{ runner.temp }}/image
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push to GHCR (tag by SHA + latest + version)
+        id: push
+        run: |
+          docker load -q -i "$RUNNER_TEMP/image/image.tar"
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tags=("$GITHUB_SHA")
+          [ "$GITHUB_REF" = "refs/heads/main" ] && tags+=("latest")
+          [[ "$GITHUB_REF" == refs/tags/v* ]] && tags+=("${GITHUB_REF#refs/tags/}")
+          for tag in "${tags[@]}"; do
+            docker tag "ci-image:$GITHUB_SHA" "$repo:$tag"
+            docker push -q "$repo:$tag"
+          done
+          digest=$(docker image inspect "$repo:$GITHUB_SHA" --format '{{index .RepoDigests 0}}' | cut -d@ -f2)
+          echo "ref=$repo:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" | tee -a "$GITHUB_OUTPUT"
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.push.outcome }}
+        run: |
+          result=pass
           for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
           echo "result=$result" | tee -a "$GITHUB_OUTPUT"
