@@ -33,6 +33,14 @@ on:
     outputs:
       hygiene:
         value: ${{ jobs.hygiene.outputs.result }}
+      format:
+        value: ${{ jobs.format.outputs.result }}
+      lint:
+        value: ${{ jobs.lint.outputs.result }}
+      types:
+        value: ${{ jobs.types.outputs.result }}
+      test:
+        value: ${{ jobs.test.outputs.result }}
 
 jobs:
   hygiene:
@@ -104,5 +112,196 @@ jobs:
             ${{ steps.gitignore.outcome }}
         run: |
           result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  format:
+    needs: hygiene
+    if: ${{ !cancelled() && needs.hygiene.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ inputs.python-version }}
+          enable-cache: true
+          cache-dependency-glob: ${{ inputs.working-directory }}/uv.lock
+      - name: Locked environment
+        id: sync
+        continue-on-error: ${{ inputs.report-only }}
+        run: uv sync --locked
+      - name: ruff format --check
+        id: format
+        if: ${{ steps.sync.outcome == 'success' }}
+        continue-on-error: ${{ inputs.report-only }}
+        run: uv run ruff format --check .
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.sync.outcome }} ${{ steps.format.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  lint:
+    needs: format
+    if: ${{ !cancelled() && needs.format.result == 'success' && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      STD_REF: ${{ inputs.standard-ref }}
+      MAX_MODULE_LINES: ${{ inputs.max-module-lines }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ inputs.python-version }}
+          enable-cache: true
+          cache-dependency-glob: ${{ inputs.working-directory }}/uv.lock
+      - name: Standard scripts
+        working-directory: .
+        run: |
+          if [ "$GITHUB_REPOSITORY" = "jdcarranzas/ci-standard" ]; then
+            echo "STD=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          else
+            dest="$RUNNER_TEMP/ci-standard"
+            git init -q "$dest" && git -C "$dest" fetch -q --depth 1 https://github.com/jdcarranzas/ci-standard "$STD_REF"
+            git -C "$dest" checkout -q FETCH_HEAD
+            echo "STD=$dest" >> "$GITHUB_ENV"
+          fi
+      - run: uv sync --locked
+      - name: ruff check
+        id: ruff
+        continue-on-error: ${{ inputs.report-only }}
+        run: uv run ruff check --output-format=github .
+      - name: Module size (warning)
+        if: ${{ !cancelled() }}
+        run: python3 "$STD/scripts/check_module_size.py" . --max-lines "$MAX_MODULE_LINES"
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.ruff.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  types:
+    needs: lint
+    if: ${{ !cancelled() && needs.lint.result == 'success' && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ inputs.python-version }}
+          enable-cache: true
+          cache-dependency-glob: ${{ inputs.working-directory }}/uv.lock
+      - run: uv sync --locked
+      - name: pyright
+        id: pyright
+        continue-on-error: ${{ inputs.report-only }}
+        run: uv run pyright
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.pyright.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: [format, types]
+    if: >-
+      ${{ !cancelled() && needs.format.result == 'success'
+      && (needs.types.result == 'success' || (inputs.profile == 'explore' && needs.types.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      COVERAGE_MIN: ${{ inputs.coverage-min }}
+      PROFILE: ${{ inputs.profile }}
+      WORKDIR: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ inputs.python-version }}
+          enable-cache: true
+          cache-dependency-glob: ${{ inputs.working-directory }}/uv.lock
+      - run: uv sync --locked
+      - name: Find tests
+        id: find
+        run: |
+          suffix=""
+          [ "$WORKDIR" != "." ] && suffix="-$(printf '%s' "$WORKDIR" | tr -c 'A-Za-z0-9_' '-')"
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+          if [ -d tests ] || [ -n "$(find . -path ./.venv -prune -o -name 'test_*.py' -print -quit)" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            [ "$PROFILE" = "explore" ] && echo "No tests (allowed in explore)" || { echo "::error::No tests found"; exit 1; }
+          fi
+      - name: pytest with coverage
+        id: pytest
+        if: ${{ steps.find.outputs.found == 'true' }}
+        continue-on-error: ${{ inputs.report-only }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/reports"
+          cov=""
+          if ! grep -qs -- '--cov=' pyproject.toml pytest.ini setup.cfg; then cov="--cov"; fi
+          uv run pytest --junitxml="$RUNNER_TEMP/reports/junit.xml" $cov \
+            --cov-report=xml:"$RUNNER_TEMP/reports/coverage.xml" --cov-report=term --cov-fail-under="$COVERAGE_MIN"
+      - name: Test reports
+        if: ${{ !cancelled() && steps.find.outputs.found == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports${{ steps.find.outputs.suffix }}
+          path: ${{ runner.temp }}/reports
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.find.outcome }} ${{ steps.pytest.outcome }}
+          FOUND: ${{ steps.find.outputs.found }}
+        run: |
+          result=pass
+          [ "$FOUND" = "false" ] && result=n/a
           for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
           echo "result=$result" | tee -a "$GITHUB_OUTPUT"
