@@ -55,8 +55,40 @@ jobs:
       standard-ref: ${{ github.sha }}
       report-only: true
 
+  format:
+    uses: ./.github/workflows/python.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/python-tool-format
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  lint:
+    uses: ./.github/workflows/python.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/python-tool-lint
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  types:
+    uses: ./.github/workflows/python.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/python-tool-types
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  test:
+    uses: ./.github/workflows/python.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/python-tool-test
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
   verify:
-    needs: [ok, secret, bigfile, readme]
+    needs: [ok, secret, bigfile, readme, format, lint, types, test]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
