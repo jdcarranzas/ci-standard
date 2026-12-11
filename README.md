@@ -34,7 +34,7 @@ jobs:
 
 The repo provides: `uv.lock`, a README with the five sections, `.gitignore`, and for tool/service a `Dockerfile` and a
 `justfile` with a `regression` recipe. Optional: `metrics.extra.json` (`evals`, `graph`, `extra`) merged into
-`portfolio-metrics.json`.
+`portfolio-metrics.json`, either versioned or written by `just regression` in the run (the generated one wins).
 
 | Input | Default | |
 |---|---|---|
@@ -49,10 +49,10 @@ The repo provides: `uv.lock`, a README with the five sections, `.gitignore`, and
 ## How it's tested
 
 `self-test.yml` runs every reusable workflow against small fixture repos in `tests/fixtures/`: one that must pass and one that
-must fail at each gate.
+must fail at each gate, plus a check of the contract a fixture's `metrics` job produces.
 
 ## Project status
 
-**v1.0.1** (tag `v1` moves with compatible releases). `python.yml` implements all ten stages; the self-test covers one
+**v1.1.0** (tag `v1` moves with compatible releases). `python.yml` implements all ten stages; the self-test covers one
 passing fixture and one failing fixture per gate. Pilot: `journey-analytics` (profile tool). Not yet: workflows for Node and R,
 and a `service` repo publishing to GHCR for real. See [`CHANGELOG.md`](CHANGELOG.md).

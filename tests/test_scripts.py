@@ -78,3 +78,27 @@ def test_verify_self_test() -> None:
     assert "expected lint = fail" in verify_self_test.verify(not_failing, expected)[0]
     red_ok = {"ok": {"result": "failure", "outputs": {"hygiene": "fail"}}}
     assert len(verify_self_test.verify(red_ok, expected)) == 2
+
+
+def test_verify_self_test_checks_the_contract(tmp_path: Path) -> None:
+    expected = {
+        "python-tool-extra-generated": {
+            "profile": "tool",
+            "fails_at": None,
+            "contract": {"extra": {"source": "generated"}},
+        }
+    }
+    needs = {"extra-generated": {"result": "success", "outputs": {"metrics": "pass"}}}
+    assert verify_self_test.verify(needs, expected, tmp_path) == [
+        f"python-tool-extra-generated: no portfolio-metrics.json to check "
+        f"({verify_self_test.contract_path(tmp_path, 'python-tool-extra-generated')})"
+    ]
+    path = tmp_path / "portfolio-metrics-tests-fixtures-python-tool-extra-generated" / "portfolio-metrics.json"
+    assert verify_self_test.contract_path(tmp_path, "python-tool-extra-generated") == path
+    path.parent.mkdir()
+    path.write_text(json.dumps({"extra": {"source": "versioned"}}), encoding="utf-8")
+    assert verify_self_test.verify(needs, expected, tmp_path) == [
+        "python-tool-extra-generated: contract extra = {'source': 'versioned'}, expected {'source': 'generated'}"
+    ]
+    path.write_text(json.dumps({"extra": {"source": "generated"}}), encoding="utf-8")
+    assert verify_self_test.verify(needs, expected, tmp_path) == []

@@ -4,6 +4,23 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · Versiona
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-10
+
+Compatible: un repo sin `metrics.extra.json`, o con uno versionado, obtiene el mismo contrato que con 1.0.1.
+
+### Added
+- **`metrics.extra.json` generado en CI** (CS-08). Si al terminar `regression` existe `metrics.extra.json` en
+  `working-directory`, se sube como artefacto `metrics-extra` (7 días) y el job `metrics` lo usa. **Precedencia:** el generado
+  en el run gana sobre el versionado en el repo; el log de `metrics` dice cuál usó.
+- Mensajes de error de `metrics.extra.json` con las claves que sobran, JSON inválido o algo que no es un objeto.
+- Fixtures `python-tool-extra-generated` (versionado y generado a la vez: el contrato trae el generado) y
+  `python-tool-extra-invalid` (la regresión escribe una clave no permitida: falla `metrics`). El job `verify` del self-test
+  ahora también revisa el contenido de `portfolio-metrics.json` de los fixtures con `contract` en `expected.json`.
+
+### Pendiente
+- Verificación con el piloto: un run de `journey-analytics` con `@v1` cuyo `portfolio-metrics` trae `extra`. Se confirma
+  cuando `journey-analytics` cierre JA-16 (genera `metrics.extra.json` en `just regression`).
+
 ## [1.0.1] - 2026-12-10
 
 Solo documentación: ningún workflow, script ni esquema cambia.

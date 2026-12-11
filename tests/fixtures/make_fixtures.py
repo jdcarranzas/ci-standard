@@ -1,7 +1,8 @@
 """Genera los fixtures que deben fallar a partir de `python-tool-ok` (un defecto por gate).
 
 Uso: python tests/fixtures/make_fixtures.py   (reescribe las carpetas de variantes)
-`expected.json` dice, para cada fixture, el perfil con que se corre y el gate donde debe fallar (null = pasa todo).
+`expected.json` dice, para cada fixture, el perfil con que se corre y el gate donde debe fallar (null = pasa todo); con
+`contract`, además, qué claves debe traer su `portfolio-metrics.json` (lo revisa el job `verify` del self-test).
 """
 
 from __future__ import annotations
@@ -82,7 +83,39 @@ def metrics(root: Path) -> None:
     _write(root / "metrics.extra.json", '{"unknown_key": 1}\n')
 
 
-VARIANTS: dict[str, tuple[str, str, Callable[[Path], None]]] = {
+WRITE_EXTRA = '''"""Writes metrics.extra.json, as a regression does with what it measured in the run."""
+
+import json
+from pathlib import Path
+
+CONTENT = {content}
+
+
+def main() -> None:
+    Path("metrics.extra.json").write_text(json.dumps(CONTENT) + "\\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def _regression_writes(root: Path, content: str) -> None:
+    _write(root / "write_extra.py", WRITE_EXTRA.format(content=content))
+    _append(root / "justfile", "    uv run python write_extra.py\n")
+
+
+def extra_generated(root: Path) -> None:
+    # Versionado y generado a la vez: el contrato debe traer el generado (precedencia).
+    _write(root / "metrics.extra.json", '{"extra": {"source": "versioned"}}\n')
+    _regression_writes(root, '{"extra": {"source": "generated"}}')
+
+
+def extra_invalid(root: Path) -> None:
+    _regression_writes(root, '{"unknown_key": 1}')
+
+
+VARIANTS: dict[str, tuple[str, str | None, Callable[[Path], None]]] = {
     "python-tool-secret": ("tool", "hygiene", secret),
     "python-tool-bigfile": ("tool", "hygiene", bigfile),
     "python-tool-readme": ("tool", "hygiene", readme),
@@ -93,11 +126,16 @@ VARIANTS: dict[str, tuple[str, str, Callable[[Path], None]]] = {
     "python-tool-regression": ("tool", "regression", regression),
     "python-service-vuln": ("service", "scan", vuln),
     "python-tool-metrics": ("tool", "metrics", metrics),
+    "python-tool-extra-generated": ("tool", None, extra_generated),
+    "python-tool-extra-invalid": ("tool", "metrics", extra_invalid),
+}
+CONTRACTS: dict[str, dict[str, object]] = {
+    "python-tool-extra-generated": {"extra": {"source": "generated"}},
 }
 
 
-def build(target_root: Path = HERE) -> dict[str, dict[str, str | None]]:
-    expected: dict[str, dict[str, str | None]] = {"python-tool-ok": {"profile": "tool", "fails_at": None}}
+def build(target_root: Path = HERE) -> dict[str, dict[str, object]]:
+    expected: dict[str, dict[str, object]] = {"python-tool-ok": {"profile": "tool", "fails_at": None}}
     for name, (profile, gate, apply) in VARIANTS.items():
         target = target_root / name
         if target.exists():
@@ -105,6 +143,8 @@ def build(target_root: Path = HERE) -> dict[str, dict[str, str | None]]:
         shutil.copytree(BASE, target, ignore=IGNORED)
         apply(target)
         expected[name] = {"profile": profile, "fails_at": gate}
+        if name in CONTRACTS:
+            expected[name]["contract"] = CONTRACTS[name]
     _write(target_root / "expected.json", json.dumps(expected, indent=2) + "\n")
     return expected
 
