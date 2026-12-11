@@ -97,7 +97,7 @@ no hay que pasarlo. Para probar una rama del estándar en un repo se cambian **l
 |---|---|
 | todos | Lockfile, `.gitignore`, README con las 5 secciones (§5) |
 | tool, service | `justfile` con la receta `regression` (etapa 6) y `Dockerfile` (lo construye `build`; sin él, `build` falla) |
-| opcional | `metrics.extra.json` con `evals`, `graph` o `extra`: se suma a `portfolio-metrics.json` (§9) |
+| opcional | `metrics.extra.json` con `evals`, `graph` o `extra`, versionado o escrito por `just regression`: se suma a `portfolio-metrics.json` (§9) |
 
 Etapas, en orden. Cada una es un job con nombre fijo (la página del portafolio los lee por nombre):
 
@@ -175,6 +175,16 @@ Reglas del pipeline:
 El job `metrics` escribe `portfolio-metrics.json` (esquema `schemas/portfolio-metrics.v1.schema.json` de este repo) y lo sube como
 artefacto `portfolio-metrics`. La página lo recoge con un cron y calcula los tiempos del pipeline desde la API de Actions (un job
 no conoce la duración de su propio run). Si el contrato es inválido, falla el CI del repo y también el build de la página.
+
+**Métricas propias del repo** (`metrics.extra.json`, solo las claves `evals`, `graph` y `extra`). Dos formas:
+
+- **Versionado** en `working-directory`: para valores que no cambian en cada run.
+- **Generado por `just regression`** en `working-directory`: para lo que la regresión mide en el mismo run (verdad plantada
+  recuperada, tiempos por etapa…). `regression` lo sube como artefacto `metrics-extra` (7 días) y `metrics` lo descarga, porque
+  los jobs no comparten disco. Si la regresión falla, se sube igual lo que haya escrito.
+
+**Precedencia:** el generado en el run gana sobre el versionado; si son idénticos, cuenta como versionado. El log de `metrics`
+dice cuál usó. Un archivo con otras claves, JSON inválido o que no es un objeto hace fallar `metrics` con el motivo.
 
 ## 10. Créditos y procedencia
 

@@ -42,5 +42,18 @@
   "python-tool-metrics": {
     "profile": "tool",
     "fails_at": "metrics"
+  },
+  "python-tool-extra-generated": {
+    "profile": "tool",
+    "fails_at": null,
+    "contract": {
+      "extra": {
+        "source": "generated"
+      }
+    }
+  },
+  "python-tool-extra-invalid": {
+    "profile": "tool",
+    "fails_at": "metrics"
   }
 }

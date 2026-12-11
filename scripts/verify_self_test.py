@@ -2,6 +2,8 @@
 
 Reads the `needs` context of the self-test workflow (env NEEDS, JSON) and tests/fixtures/expected.json.
 Each self-test job id is the fixture name without the `python-tool-` / `python-service-` prefix.
+A fixture with `contract` must also have those keys in its portfolio-metrics.json, read from the folder in env CONTRACTS
+(download-artifact with pattern `portfolio-metrics-*`: one subfolder per artifact).
 """
 
 from __future__ import annotations
@@ -10,10 +12,12 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 GATES = ("hygiene", "format", "lint", "types", "test", "regression", "build", "scan", "publish", "metrics")
 OK_VALUES = {"pass", "warn", "n/a", ""}
 EXPECTED = Path(__file__).parents[1] / "tests" / "fixtures" / "expected.json"
+FIXTURES_DIR = "tests/fixtures/"
 
 
 def job_id(fixture: str) -> str:
@@ -38,7 +42,24 @@ def check_fixture(fixture: str, expected_gate: str | None, job: dict[str, object
     return errors
 
 
-def verify(needs: dict[str, dict[str, object]], expected: dict[str, dict[str, str | None]]) -> list[str]:
+def contract_path(contracts: Path, fixture: str) -> Path:
+    """Same suffix as the reusable workflow: the working directory with every other character turned into '-'."""
+    suffix = "".join(c if c.isalnum() or c == "_" else "-" for c in FIXTURES_DIR + fixture)
+    return contracts / f"portfolio-metrics-{suffix}" / "portfolio-metrics.json"
+
+
+def check_contract(fixture: str, want: dict[str, object], contracts: Path | None) -> list[str]:
+    path = contract_path(contracts, fixture) if contracts else None
+    if path is None or not path.is_file():
+        return [f"{fixture}: no portfolio-metrics.json to check ({path})"]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return [f"{fixture}: contract {key} = {data.get(key)!r}, expected {value!r}" for key, value in want.items()
+            if data.get(key) != value]  # fmt: skip
+
+
+def verify(
+    needs: dict[str, dict[str, object]], expected: dict[str, dict[str, Any]], contracts: Path | None = None
+) -> list[str]:
     errors: list[str] = []
     checked = 0
     for fixture, spec in expected.items():
@@ -47,6 +68,8 @@ def verify(needs: dict[str, dict[str, object]], expected: dict[str, dict[str, st
             continue  # fixture not wired in this version of the self-test
         checked += 1
         fixture_errors = check_fixture(fixture, spec["fails_at"], job)
+        if "contract" in spec:
+            fixture_errors += check_contract(fixture, spec["contract"], contracts)
         errors += fixture_errors
         want = "pass" if spec["fails_at"] is None else f"fail at {spec['fails_at']}"
         print(f"{'OK' if not fixture_errors else 'BAD':>3} {fixture}: expected {want}")
@@ -58,7 +81,8 @@ def verify(needs: dict[str, dict[str, object]], expected: dict[str, dict[str, st
 def main() -> int:
     needs = json.loads(os.environ["NEEDS"])
     expected = json.loads(EXPECTED.read_text(encoding="utf-8"))
-    errors = verify(needs, expected)
+    contracts = os.environ.get("CONTRACTS")
+    errors = verify(needs, expected, Path(contracts) if contracts else None)
     for error in errors:
         print(f"::error::{error}")
     print("self-test: OK" if not errors else f"self-test: {len(errors)} error(s)")

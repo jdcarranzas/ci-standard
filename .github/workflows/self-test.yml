@@ -112,13 +112,34 @@ jobs:
       standard-ref: ${{ github.sha }}
       report-only: true
 
+  extra-generated:
+    uses: ./.github/workflows/python.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/python-tool-extra-generated
+      standard-ref: ${{ github.sha }}
+
+  extra-invalid:
+    uses: ./.github/workflows/python.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/python-tool-extra-invalid
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
   verify:
-    needs: [ok, secret, bigfile, readme, format, lint, types, test, regression, vuln, metrics]
+    needs: [ok, secret, bigfile, readme, format, lint, types, test, regression, vuln, metrics, extra-generated, extra-invalid]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Contracts of the fixtures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: portfolio-metrics-*
+          path: ${{ runner.temp }}/contracts
       - name: Each fixture fails exactly at its gate
         env:
           NEEDS: ${{ toJSON(needs) }}
+          CONTRACTS: ${{ runner.temp }}/contracts
         run: python3 scripts/verify_self_test.py
