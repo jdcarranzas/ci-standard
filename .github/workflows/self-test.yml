@@ -1,4 +1,4 @@
-# Runs the reusable workflows against tests/fixtures/ and checks that each fixture passes or fails at the expected gate.
+# Runs the reusable workflows (python.yml, infra.yml) against tests/fixtures/ and checks that each fixture passes or fails at the expected gate.
 name: self-test
 on:
   push: { branches: [main] }
@@ -127,8 +127,109 @@ jobs:
       standard-ref: ${{ github.sha }}
       report-only: true
 
+  infra-ok:
+    uses: ./.github/workflows/infra.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/infra-tool-ok
+      build-args-file: versions.env
+      build-args: BASE_IMAGE
+      standard-ref: ${{ github.sha }}
+
+  infra-hygiene:
+    uses: ./.github/workflows/infra.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/infra-tool-hygiene
+      build-args-file: versions.env
+      build-args: BASE_IMAGE
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  infra-format:
+    uses: ./.github/workflows/infra.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/infra-tool-format
+      build-args-file: versions.env
+      build-args: BASE_IMAGE
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  infra-lint:
+    uses: ./.github/workflows/infra.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/infra-tool-lint
+      build-args-file: versions.env
+      build-args: BASE_IMAGE
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  infra-types:
+    uses: ./.github/workflows/infra.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/infra-tool-types
+      build-args-file: versions.env
+      build-args: BASE_IMAGE
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  infra-test:
+    uses: ./.github/workflows/infra.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/infra-tool-test
+      build-args-file: versions.env
+      build-args: BASE_IMAGE
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  infra-regression:
+    uses: ./.github/workflows/infra.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/infra-tool-regression
+      build-args-file: versions.env
+      build-args: BASE_IMAGE
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  infra-build:
+    uses: ./.github/workflows/infra.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/infra-tool-build
+      build-args-file: versions.env
+      build-args: BASE_IMAGE
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  infra-scan:
+    uses: ./.github/workflows/infra.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/infra-tool-scan
+      build-args-file: versions.env
+      build-args: BASE_IMAGE
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
+  infra-metrics:
+    uses: ./.github/workflows/infra.yml
+    with:
+      profile: tool
+      working-directory: tests/fixtures/infra-tool-metrics
+      build-args-file: versions.env
+      build-args: BASE_IMAGE
+      standard-ref: ${{ github.sha }}
+      report-only: true
+
   verify:
-    needs: [ok, secret, bigfile, readme, format, lint, types, test, regression, vuln, metrics, extra-generated, extra-invalid]
+    needs:
+      [ok, secret, bigfile, readme, format, lint, types, test, regression, vuln, metrics, extra-generated, extra-invalid,
+       infra-ok, infra-hygiene, infra-format, infra-lint, infra-types, infra-test, infra-regression, infra-build, infra-scan, infra-metrics]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:

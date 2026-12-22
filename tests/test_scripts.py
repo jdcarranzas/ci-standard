@@ -102,3 +102,18 @@ def test_verify_self_test_checks_the_contract(tmp_path: Path) -> None:
     ]
     path.write_text(json.dumps({"extra": {"source": "generated"}}), encoding="utf-8")
     assert verify_self_test.verify(needs, expected, tmp_path) == []
+
+
+def test_infra_job_ids_and_nested_contracts(tmp_path: Path) -> None:
+    assert verify_self_test.job_id("infra-tool-ok") == "infra-ok"
+    assert verify_self_test.job_id("python-service-vuln") == "vuln"
+    expected = {
+        "infra-tool-ok": {"profile": "tool", "fails_at": None, "contract": {"quality": {"tests": 3, "coverage": None}}}
+    }
+    needs = {"infra-ok": {"result": "success", "outputs": {"metrics": "pass"}}}
+    path = verify_self_test.contract_path(tmp_path, "infra-tool-ok")
+    path.parent.mkdir()
+    path.write_text(json.dumps({"quality": {"tests": 3, "lint": "pass"}}), encoding="utf-8")
+    assert verify_self_test.verify(needs, expected, tmp_path) == []
+    path.write_text(json.dumps({"quality": {"tests": 6, "coverage": 0.5}}), encoding="utf-8")
+    assert len(verify_self_test.verify(needs, expected, tmp_path)) == 1

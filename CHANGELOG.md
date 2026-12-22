@@ -4,6 +4,47 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · Versiona
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
+Compatible: `python.yml` no cambia y el contrato de un repo de Python sale igual que con 1.1.0.
+
+### Added
+- **`infra.yml`** (CS-09), workflow reutilizable para repos de infraestructura con los mismos 10 jobs. `format`, `lint`,
+  `types`, `test` y `regression` corren la receta del mismo nombre del `justfile`; `hygiene` y `publish` son copia exacta de
+  `python.yml`, y `build`, `scan` y `metrics` difieren solo en:
+  - `build`: inputs `build-context`, `dockerfile`, `build-args-file` y `build-args` (solo las claves nombradas; una que falta
+    hace fallar `build` con su nombre).
+  - `test` y `metrics`: `quality.tests` suma los JUnit de `junit-files` (default `reports/junit.xml`, para no contar dos veces
+    un reporte unido y sus partes); los `skipped` se informan y no cuentan; sin `quality.coverage`.
+  - `scan`: lee el `.trivyignore` del repo; una excepción sin `exp:AAAA-MM-DD` o vencida hace fallar `scan` en cualquier perfil
+    (`scripts/check_trivyignore.py`).
+- `metrics.py`: `--junit` se puede repetir y `--exclude-skipped` (solo lo usa `infra.yml`); el log informa tests y skipped.
+  Con un solo `--junit` y sin la opción, el resultado es el de 1.1.0 (comprobado con los 13 fixtures de Python).
+- Fixtures `infra-tool-ok` (contrato con `quality.tests = 3` del reporte unido y sin `coverage`) y uno que falla por gate:
+  `hygiene`, `format`, `lint`, `types`, `test`, `regression`, `build` (clave ausente en `versions.env`), `scan` (excepciones
+  sin fecha y vencida) y `metrics`. `verify_self_test.py` compara contratos anidados (`null` = ausente).
+- `tests/test_workflows.py`: mismos nombres de job, `hygiene` y `publish` idénticos, mismos SHA de acciones y permisos mínimos.
+
+### Changed
+- `STANDARD.md` §2: "Keycloak plataforma" y "Keycloak verificación" pasan a ser `keycloak-e2e` (service). §3 explica
+  `infra.yml` y la regla de `.trivyignore`.
+
+### Pendiente
+- `python.yml` sigue sin leer `.trivyignore` (su `scan` no hace checkout); no se cambió para no alterar su comportamiento.
+- `publish` de `infra.yml` sin fixture: solo corre en `main` o tags (igual que en `python.yml`); lo cubre la copia exacta.
+  El piloto tampoco lo ejercitó: correrá por primera vez al fusionar KC-07 en `keycloak-e2e`.
+
+### Aprendido en el piloto (`keycloak-e2e`, KC-07, perfil service)
+- Los gates 1–8 y `metrics` pasaron sin cambiar `infra.yml` ([run](https://github.com/jdcarranzas/keycloak-e2e/actions/runs/51051675648),
+  unos 16 min). El contrato trae `image`, `extra` y `quality.tests` = 45: 46 casos menos un fallo esperado.
+- El CI frena un cambio roto: con el umbral de una alerta alterado falló `test` y no corrieron `regression`, `build`, `scan` ni
+  `publish` ([run](https://github.com/jdcarranzas/keycloak-e2e/actions/runs/51051687676)).
+- **Los jobs no comparten disco, tampoco para `just regression`:** si lee un reporte que escribió `just test`, en local funciona y
+  en CI no lo encuentra. El piloto habría publicado un 0 falso en `extra`; lo que falta se omite, no se reporta como 0.
+- En un PR, `commit` del contrato es el merge temporal de GitHub e `image` es la imagen local del runner; la referencia de GHCR
+  solo aparece cuando corre `publish`.
+- `scan` solo informa CVE críticas con corrección. Un repo que publicaba el reporte completo de Trivy lo pierde al migrar.
+
 ## [1.1.0] - 2026-12-10
 
 Compatible: un repo sin `metrics.extra.json`, o con uno versionado, obtiene el mismo contrato que con 1.0.1.

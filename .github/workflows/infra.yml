@@ -1,0 +1,673 @@
+# Reusable CI for infrastructure repos (STANDARD.md §3): the same ten jobs as python.yml, with the code gates delegated to the
+# repo's justfile (format, lint, types, test, regression). Job names are fixed: the portfolio page reads them by name.
+# hygiene and publish are copies of python.yml's; build, scan and metrics differ only where marked (tests/test_workflows.py).
+name: infra
+on:
+  workflow_call:
+    inputs:
+      profile:
+        description: "Quality profile: explore | tool | service"
+        type: string
+        required: true
+      working-directory:
+        description: "Project folder inside the repo"
+        type: string
+        default: "."
+      junit-files:
+        description: "JUnit files written by `just test`, space-separated globs relative to working-directory (summed)"
+        type: string
+        default: "reports/junit.xml"
+      build-context:
+        description: "Docker build context, relative to working-directory"
+        type: string
+        default: "."
+      dockerfile:
+        description: "Dockerfile, relative to build-context"
+        type: string
+        default: "Dockerfile"
+      build-args-file:
+        description: "KEY=value file (e.g. versions.env), relative to working-directory, that build-args are read from"
+        type: string
+        default: ""
+      build-args:
+        description: "Names of the keys of build-args-file passed as --build-arg (space-separated); the rest is not passed"
+        type: string
+        default: ""
+      standard-ref:
+        description: "Ref of jdcarranzas/ci-standard whose scripts are used (keep it equal to the @ref of uses:)"
+        type: string
+        default: "v1"
+      publish:
+        description: "service only: push the image to GHCR on main and on v* tags"
+        type: boolean
+        default: true
+      report-only:
+        description: "Self-test only: gates report pass/fail as outputs instead of failing the job"
+        type: boolean
+        default: false
+    outputs:
+      hygiene:
+        value: ${{ jobs.hygiene.outputs.result }}
+      format:
+        value: ${{ jobs.format.outputs.result }}
+      lint:
+        value: ${{ jobs.lint.outputs.result }}
+      types:
+        value: ${{ jobs.types.outputs.result }}
+      test:
+        value: ${{ jobs.test.outputs.result }}
+      regression:
+        value: ${{ jobs.regression.outputs.result }}
+      build:
+        value: ${{ jobs.build.outputs.result }}
+      scan:
+        value: ${{ jobs.scan.outputs.result }}
+      publish:
+        value: ${{ jobs.publish.outputs.result }}
+      metrics:
+        value: ${{ jobs.metrics.outputs.result }}
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      STD_REF: ${{ inputs.standard-ref }}
+      WORKDIR: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Standard scripts
+        working-directory: .
+        run: |
+          if [ "$GITHUB_REPOSITORY" = "jdcarranzas/ci-standard" ]; then
+            echo "STD=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          else
+            dest="$RUNNER_TEMP/ci-standard"
+            git init -q "$dest" && git -C "$dest" fetch -q --depth 1 https://github.com/jdcarranzas/ci-standard "$STD_REF"
+            git -C "$dest" checkout -q FETCH_HEAD
+            echo "STD=$dest" >> "$GITHUB_ENV"
+          fi
+      - name: Secrets (gitleaks)
+        id: secrets
+        continue-on-error: ${{ inputs.report-only }}
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -sSfL -o "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          if [ "$WORKDIR" = "." ]; then
+            "$RUNNER_TEMP/gitleaks" git --redact --no-banner .
+          else
+            "$RUNNER_TEMP/gitleaks" dir --redact --no-banner .
+          fi
+      - name: Files over 5 MB
+        id: large
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ inputs.report-only }}
+        run: python3 "$STD/scripts/check_large_files.py" .
+      - name: README sections
+        id: readme
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ inputs.report-only }}
+        run: python3 "$STD/scripts/check_readme.py" .
+      - name: .gitignore present
+        id: gitignore
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ inputs.report-only }}
+        run: test -f .gitignore || { echo "::error::.gitignore not found"; exit 1; }
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: >-
+            ${{ steps.secrets.outcome }} ${{ steps.large.outcome }} ${{ steps.readme.outcome }}
+            ${{ steps.gitignore.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  format:
+    needs: hygiene
+    if: ${{ !cancelled() && needs.hygiene.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - name: just format
+        id: recipe
+        continue-on-error: ${{ inputs.report-only }}
+        run: |
+          if just --summary 2>/dev/null | tr ' ' '\n' | grep -qx format; then
+            just format
+          else
+            echo "::error::The justfile has no 'format' recipe (required)"
+            exit 1
+          fi
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.recipe.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  lint:
+    needs: format
+    if: ${{ !cancelled() && needs.format.result == 'success' && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - name: just lint
+        id: recipe
+        continue-on-error: ${{ inputs.report-only }}
+        run: |
+          if just --summary 2>/dev/null | tr ' ' '\n' | grep -qx lint; then
+            just lint
+          else
+            echo "::error::The justfile has no 'lint' recipe (required)"
+            exit 1
+          fi
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.recipe.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  types:
+    needs: lint
+    if: ${{ !cancelled() && needs.lint.result == 'success' && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - name: just types
+        id: recipe
+        continue-on-error: ${{ inputs.report-only }}
+        run: |
+          if just --summary 2>/dev/null | tr ' ' '\n' | grep -qx types; then
+            just types
+          else
+            echo "::error::The justfile has no 'types' recipe (required)"
+            exit 1
+          fi
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.recipe.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: [format, types]
+    if: >-
+      ${{ !cancelled() && needs.format.result == 'success'
+      && (needs.types.result == 'success' || (inputs.profile == 'explore' && needs.types.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      PROFILE: ${{ inputs.profile }}
+      WORKDIR: ${{ inputs.working-directory }}
+      JUNIT_FILES: ${{ inputs.junit-files }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - name: Find the test recipe
+        id: find
+        run: |
+          suffix=""
+          [ "$WORKDIR" != "." ] && suffix="-$(printf '%s' "$WORKDIR" | tr -c 'A-Za-z0-9_' '-')"
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+          if just --summary 2>/dev/null | tr ' ' '\n' | grep -qx test; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            if [ "$PROFILE" = "explore" ]; then
+              echo "No test recipe (allowed in explore)"
+            else
+              echo "::error::The justfile has no 'test' recipe (required in tool/service)"; exit 1
+            fi
+          fi
+      - name: just test
+        id: recipe
+        if: ${{ steps.find.outputs.found == 'true' }}
+        continue-on-error: ${{ inputs.report-only }}
+        run: just test
+      # Only the files in junit-files: a merged report plus its parts would count every test twice.
+      - name: Collect JUnit
+        if: ${{ !cancelled() && steps.find.outputs.found == 'true' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/reports"
+          shopt -s nullglob globstar
+          found=0
+          for f in $JUNIT_FILES; do  # unquoted on purpose: each word is a glob
+            cp "$f" "$RUNNER_TEMP/reports/$(printf '%s' "$f" | tr '/' '_')"
+            echo "JUnit: $f"
+            found=$((found + 1))
+          done
+          [ "$found" -gt 0 ] || echo "::warning::No JUnit file matched '$JUNIT_FILES': the contract will not report tests"
+      - name: Test reports
+        if: ${{ !cancelled() && steps.find.outputs.found == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports${{ steps.find.outputs.suffix }}
+          path: ${{ runner.temp }}/reports
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.find.outcome }} ${{ steps.recipe.outcome }}
+          FOUND: ${{ steps.find.outputs.found }}
+        run: |
+          result=pass
+          [ "$FOUND" = "false" ] && result=n/a
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  regression:
+    needs: test
+    if: ${{ !cancelled() && needs.test.result == 'success' && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+      extra: ${{ steps.extra.outputs.found }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      WORKDIR: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - name: just regression
+        id: regression
+        continue-on-error: ${{ inputs.report-only }}
+        run: |
+          if just --summary 2>/dev/null | tr ' ' '\n' | grep -qx regression; then
+            just regression
+          else
+            echo "::error::The justfile has no 'regression' recipe (required in tool/service)"
+            exit 1
+          fi
+      # Lo que la regresión deja en metrics.extra.json pasa al job `metrics` (los jobs no comparten disco).
+      - name: metrics.extra.json after regression
+        id: extra
+        if: ${{ !cancelled() }}
+        run: |
+          suffix=""
+          [ "$WORKDIR" != "." ] && suffix="-$(printf '%s' "$WORKDIR" | tr -c 'A-Za-z0-9_' '-')"
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+          if [ -f metrics.extra.json ]; then
+            echo "metrics.extra.json found: uploaded as artifact metrics-extra$suffix"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No metrics.extra.json after regression"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload metrics-extra
+        if: ${{ !cancelled() && steps.extra.outputs.found == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metrics-extra${{ steps.extra.outputs.suffix }}
+          path: ${{ inputs.working-directory }}/metrics.extra.json
+          retention-days: 7
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.regression.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: regression
+    if: ${{ !cancelled() && needs.regression.result == 'success' && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+      suffix: ${{ steps.suffix.outputs.suffix }}
+      image-id: ${{ steps.build.outputs.imageid }}
+      size-mb: ${{ steps.size.outputs.size-mb }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      WORKDIR: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Artifact suffix
+        id: suffix
+        run: |
+          suffix=""
+          [ "$WORKDIR" != "." ] && suffix="-$(printf '%s' "$WORKDIR" | tr -c 'A-Za-z0-9_' '-')"
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+      # infra.yml: only the named keys of build-args-file reach the build (e.g. KEYCLOAK_IMAGE from versions.env).
+      - name: Build arguments
+        id: args
+        continue-on-error: ${{ inputs.report-only }}
+        env:
+          ARGS_FILE: ${{ inputs.build-args-file }}
+          ARG_NAMES: ${{ inputs.build-args }}
+        run: |
+          list=""
+          if [ -n "$ARG_NAMES" ]; then
+            [ -f "$ARGS_FILE" ] || { echo "::error::build-args-file '$ARGS_FILE' not found (needed for: $ARG_NAMES)"; exit 1; }
+            for name in $ARG_NAMES; do
+              line=$(grep -m1 -E "^${name}=" "$ARGS_FILE") \
+                || { echo "::error::build-args: key '$name' not found in $ARGS_FILE"; exit 1; }
+              list+="$line"$'\n'
+              echo "build-arg: $name (from $ARGS_FILE)"
+            done
+          fi
+          printf 'list<<EOF_ARGS\n%sEOF_ARGS\n' "$list" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: docker build (multi-stage)
+        id: build
+        if: ${{ steps.args.outcome == 'success' }}
+        continue-on-error: ${{ inputs.report-only }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ inputs.working-directory }}/${{ inputs.build-context }}
+          file: ${{ inputs.working-directory }}/${{ inputs.build-context }}/${{ inputs.dockerfile }}
+          build-args: ${{ steps.args.outputs.list }}
+          tags: ci-image:${{ github.sha }}
+          outputs: type=docker,dest=${{ runner.temp }}/image.tar
+          cache-from: type=gha,scope=build${{ steps.suffix.outputs.suffix }}
+          cache-to: type=gha,mode=max,scope=build${{ steps.suffix.outputs.suffix }}
+      - name: Image size
+        id: size
+        if: ${{ steps.build.outcome == 'success' }}
+        run: |
+          docker load -q -i "$RUNNER_TEMP/image.tar"
+          bytes=$(docker image inspect "ci-image:$GITHUB_SHA" --format '{{.Size}}')
+          echo "size-mb=$(python3 -c "print(round($bytes / 1048576, 1))")" | tee -a "$GITHUB_OUTPUT"
+      - name: Image artifact
+        if: ${{ steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image${{ steps.suffix.outputs.suffix }}
+          path: ${{ runner.temp }}/image.tar
+          retention-days: 1
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.args.outcome }} ${{ steps.build.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  scan:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.result == 'pass' && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      STD_REF: ${{ inputs.standard-ref }}
+      IGNORE_FILE: ${{ inputs.working-directory }}/.trivyignore
+    steps:
+      # infra.yml: the repo's .trivyignore is used, and every exception needs a review date that has not passed.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Standard scripts
+        working-directory: .
+        run: |
+          if [ "$GITHUB_REPOSITORY" = "jdcarranzas/ci-standard" ]; then
+            echo "STD=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          else
+            dest="$RUNNER_TEMP/ci-standard"
+            git init -q "$dest" && git -C "$dest" fetch -q --depth 1 https://github.com/jdcarranzas/ci-standard "$STD_REF"
+            git -C "$dest" checkout -q FETCH_HEAD
+            echo "STD=$dest" >> "$GITHUB_ENV"
+          fi
+      - name: .trivyignore exceptions (review date, not expired)
+        id: ignore
+        continue-on-error: true
+        run: |
+          python3 "$STD/scripts/check_trivyignore.py" "$IGNORE_FILE"
+          if [ -f "$IGNORE_FILE" ]; then echo "file=$IGNORE_FILE" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image${{ needs.build.outputs.suffix }}
+          path: ${{ runner.temp }}/image
+      - name: Trivy (CRITICAL, fixable)
+        id: trivy
+        if: ${{ steps.ignore.outcome == 'success' }}
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/image/image.tar
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: ${{ steps.ignore.outputs.file }}
+      - name: Result
+        id: result
+        if: always()
+        env:
+          IGNORE: ${{ steps.ignore.outcome }}
+          TRIVY: ${{ steps.trivy.outcome }}
+          PROFILE: ${{ inputs.profile }}
+          REPORT_ONLY: ${{ inputs.report-only }}
+        run: |
+          result=pass
+          if [ "$IGNORE" != "success" ]; then
+            result=fail; echo "::error::.trivyignore has exceptions without a review date or expired (fail in every profile)"
+          elif [ "$TRIVY" != "success" ]; then
+            if [ "$PROFILE" = "service" ]; then result=fail; else result=warn; echo "::warning::Critical vulnerabilities (warning in tool)"; fi
+          fi
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+          if [ "$result" = "fail" ] && [ "$REPORT_ONLY" != "true" ]; then
+            echo "::error::scan failed (see above)"
+            exit 1
+          fi
+
+  publish:
+    needs: [build, scan]
+    if: >-
+      ${{ !cancelled() && needs.scan.result == 'success' && inputs.profile == 'service' && inputs.publish
+      && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-latest
+    # Sin `permissions`: hereda el token del ci.yml que llama. Un job anidado que pide `packages: write` hace fallar
+    # el run al arrancar (startup_failure) en todo repo que no lo conceda, aunque el job nunca corra. Los repos
+    # service conceden `packages: write` en su ci.yml (ver README).
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+      ref: ${{ steps.push.outputs.ref }}
+      digest: ${{ steps.push.outputs.digest }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image${{ needs.build.outputs.suffix }}
+          path: ${{ runner.temp }}/image
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push to GHCR (tag by SHA + latest + version)
+        id: push
+        run: |
+          docker load -q -i "$RUNNER_TEMP/image/image.tar"
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tags=("$GITHUB_SHA")
+          [ "$GITHUB_REF" = "refs/heads/main" ] && tags+=("latest")
+          [[ "$GITHUB_REF" == refs/tags/v* ]] && tags+=("${GITHUB_REF#refs/tags/}")
+          for tag in "${tags[@]}"; do
+            docker tag "ci-image:$GITHUB_SHA" "$repo:$tag"
+            docker push -q "$repo:$tag"
+          done
+          digest=$(docker image inspect "$repo:$GITHUB_SHA" --format '{{index .RepoDigests 0}}' | cut -d@ -f2)
+          echo "ref=$repo:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" | tee -a "$GITHUB_OUTPUT"
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.push.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+
+  metrics:
+    needs: [hygiene, format, lint, types, test, regression, build, scan, publish]
+    if: ${{ !cancelled() && inputs.profile != 'explore' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      STD_REF: ${{ inputs.standard-ref }}
+      WORKDIR: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.14"
+      - name: Standard scripts
+        working-directory: .
+        run: |
+          if [ "$GITHUB_REPOSITORY" = "jdcarranzas/ci-standard" ]; then
+            echo "STD=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          else
+            dest="$RUNNER_TEMP/ci-standard"
+            git init -q "$dest" && git -C "$dest" fetch -q --depth 1 https://github.com/jdcarranzas/ci-standard "$STD_REF"
+            git -C "$dest" checkout -q FETCH_HEAD
+            echo "STD=$dest" >> "$GITHUB_ENV"
+          fi
+      - name: Artifact suffix
+        id: suffix
+        run: |
+          suffix=""
+          [ "$WORKDIR" != "." ] && suffix="-$(printf '%s' "$WORKDIR" | tr -c 'A-Za-z0-9_' '-')"
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+      - name: Test reports
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-reports${{ steps.suffix.outputs.suffix }}
+          path: ${{ runner.temp }}/reports
+      - name: metrics-extra (generated by regression)
+        if: ${{ needs.regression.outputs.extra == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: metrics-extra${{ steps.suffix.outputs.suffix }}
+          path: ${{ runner.temp }}/extra
+      - name: portfolio-metrics.json (built and validated against the schema)
+        id: metrics
+        continue-on-error: ${{ inputs.report-only }}
+        env:
+          PROFILE: ${{ inputs.profile }}
+          GATES: >-
+            {"lint": "${{ needs.lint.outputs.result }}", "types": "${{ needs.types.outputs.result }}",
+            "regression": "${{ needs.regression.outputs.result }}", "scan": "${{ needs.scan.outputs.result }}"}
+          IMAGE_REF: ${{ needs.publish.outputs.ref }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest || needs.build.outputs.image-id }}
+          IMAGE_SIZE_MB: ${{ needs.build.outputs.size-mb }}
+        run: |
+          # Precedencia (scripts/metrics.py): el generado por regression en este run gana sobre el versionado.
+          extra=(--extra metrics.extra.json --extra-generated "$RUNNER_TEMP/extra/metrics.extra.json")
+          # infra.yml: every collected JUnit is summed, expected failures (skipped) are not counted, no coverage.
+          junit=(--exclude-skipped)
+          for f in "$RUNNER_TEMP"/reports/*.xml; do [ -f "$f" ] && junit+=(--junit "$f"); done
+          uv run --no-project --with "jsonschema>=4.23,<5" python "$STD/scripts/metrics.py" \
+            --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --profile "$PROFILE" --standard-version "$STD_REF" \
+            --gates "$GATES" "${junit[@]}" \
+            --image-ref "$IMAGE_REF" --image-digest "$IMAGE_DIGEST" --image-size-mb "$IMAGE_SIZE_MB" \
+            "${extra[@]}" --out "$RUNNER_TEMP/portfolio-metrics.json"
+      - name: Upload portfolio-metrics
+        if: ${{ steps.metrics.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portfolio-metrics${{ steps.suffix.outputs.suffix }}
+          path: ${{ runner.temp }}/portfolio-metrics.json
+          retention-days: 90
+      - name: Result
+        id: result
+        if: always()
+        env:
+          OUTCOMES: ${{ steps.metrics.outcome }}
+        run: |
+          result=pass
+          for outcome in $OUTCOMES; do [ "$outcome" = "failure" ] && result=fail; done
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"

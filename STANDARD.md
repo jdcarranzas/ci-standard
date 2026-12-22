@@ -34,8 +34,7 @@ La calidad es proporcional al problema. Cada repo declara su perfil en `.github/
 | AI News Agent | tool | Cobertura ≥ 90 %, ningún test llama a un LLM real, eval del filtro como job opcional |
 | IncidentOps | service | import-linter (hexagonal), evals deterministas en CI; evals con juez LLM manuales o programados |
 | Siembra Futuro | service | dependency-cruiser, BDD, test sin PII |
-| Keycloak plataforma | service | TFLint, Checkov, conftest, promtool; es la **referencia** del estándar |
-| Keycloak verificación | tool | Suites smoke por PR y completas programadas (cambios por PR al dueño del repo) |
+| keycloak-e2e | service | `infra.yml`; TFLint, Checkov, conftest, promtool; suites smoke por PR y completas programadas; es la **referencia** del estándar |
 | Artículo / tesis | explore | Simulación corta en CI |
 | RunForestRun | tool | `R CMD check` |
 | Página del portafolio | tool | Build, enlaces rotos, Lighthouse ≥ 95, validación de contratos |
@@ -91,12 +90,24 @@ no hay que pasarlo. Para probar una rama del estándar en un repo se cambian **l
       standard-ref: <rama>
 ```
 
+**Repos de infraestructura: `infra.yml`.** Para un repo que no es de Python (Terraform, Docker, observabilidad, suites en
+varios lenguajes), `uses: jdcarranzas/ci-standard/.github/workflows/infra.yml@v1`. Los 10 jobs son los mismos; `format`,
+`lint`, `types`, `test` y `regression` corren la receta del mismo nombre del `justfile` (las cinco obligatorias en tool y
+service). `hygiene`, `build`, `scan`, `publish` y `metrics` son los de `python.yml`, con estas diferencias:
+
+- `build`: `build-context` y `dockerfile` dicen qué imagen se construye; `build-args-file` (p. ej. `versions.env`) y
+  `build-args` (nombres de claves) dicen qué argumentos recibe. Solo pasan las claves nombradas; si falta una, `build` falla.
+- `test`: `quality.tests` suma los JUnit de `junit-files` (default `reports/junit.xml`: si ese archivo ya une a los demás, no
+  se listan los parciales). Los `skipped` (fallos esperados) se informan en el log y no cuentan. No hay `quality.coverage`.
+- `scan`: usa el `.trivyignore` del repo. Cada excepción lleva fecha de revisión con la sintaxis de Trivy
+  (`CVE-AAAA-NNNN exp:AAAA-MM-DD`); una sin fecha o vencida hace fallar `scan` en cualquier perfil.
+
 **Lo que el repo debe traer** para que los gates pasen:
 
 | Perfil | Archivos |
 |---|---|
 | todos | Lockfile, `.gitignore`, README con las 5 secciones (§5) |
-| tool, service | `justfile` con la receta `regression` (etapa 6) y `Dockerfile` (lo construye `build`; sin él, `build` falla) |
+| tool, service | `justfile` con la receta `regression` (etapa 6) y `Dockerfile` (lo construye `build`; sin él, `build` falla). Con `infra.yml`, además las recetas `format`, `lint`, `types` y `test` |
 | opcional | `metrics.extra.json` con `evals`, `graph` o `extra`, versionado o escrito por `just regression`: se suma a `portfolio-metrics.json` (§9) |
 
 Etapas, en orden. Cada una es un job con nombre fijo (la página del portafolio los lee por nombre):

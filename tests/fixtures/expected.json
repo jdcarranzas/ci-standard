@@ -3,6 +3,16 @@
     "profile": "tool",
     "fails_at": null
   },
+  "infra-tool-ok": {
+    "profile": "tool",
+    "fails_at": null,
+    "contract": {
+      "quality": {
+        "tests": 3,
+        "coverage": null
+      }
+    }
+  },
   "python-tool-secret": {
     "profile": "tool",
     "fails_at": "hygiene"
@@ -53,6 +63,42 @@
     }
   },
   "python-tool-extra-invalid": {
+    "profile": "tool",
+    "fails_at": "metrics"
+  },
+  "infra-tool-hygiene": {
+    "profile": "tool",
+    "fails_at": "hygiene"
+  },
+  "infra-tool-format": {
+    "profile": "tool",
+    "fails_at": "format"
+  },
+  "infra-tool-lint": {
+    "profile": "tool",
+    "fails_at": "lint"
+  },
+  "infra-tool-types": {
+    "profile": "tool",
+    "fails_at": "types"
+  },
+  "infra-tool-test": {
+    "profile": "tool",
+    "fails_at": "test"
+  },
+  "infra-tool-regression": {
+    "profile": "tool",
+    "fails_at": "regression"
+  },
+  "infra-tool-build": {
+    "profile": "tool",
+    "fails_at": "build"
+  },
+  "infra-tool-scan": {
+    "profile": "tool",
+    "fails_at": "scan"
+  },
+  "infra-tool-metrics": {
     "profile": "tool",
     "fails_at": "metrics"
   }

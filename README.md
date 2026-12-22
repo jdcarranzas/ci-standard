@@ -36,6 +36,14 @@ The repo provides: `uv.lock`, a README with the five sections, `.gitignore`, and
 `justfile` with a `regression` recipe. Optional: `metrics.extra.json` (`evals`, `graph`, `extra`) merged into
 `portfolio-metrics.json`, either versioned or written by `just regression` in the run (the generated one wins).
 
+Infrastructure repos (not Python) use `infra.yml@v1` instead: same ten jobs, with `format`, `lint`, `types`, `test` and
+`regression` delegated to the recipes of the same name in the repo's `justfile`. Extra inputs: `junit-files`
+(`reports/junit.xml`), `build-context` (`.`), `dockerfile` (`Dockerfile`), `build-args-file` and `build-args` (only the named
+keys are passed). Its `scan` reads the repo's `.trivyignore`, where every exception needs `exp:YYYY-MM-DD`
+(see `STANDARD.md` §3).
+
+`python.yml` inputs:
+
 | Input | Default | |
 |---|---|---|
 | `profile` | — | `explore` runs hygiene, format and tests (if any); `tool` adds lint, types, regression, build, scan (warning), metrics; `service` makes scan fail and publishes to GHCR on `main` and `v*` tags |
@@ -53,6 +61,6 @@ must fail at each gate, plus a check of the contract a fixture's `metrics` job p
 
 ## Project status
 
-**v1.1.0** (tag `v1` moves with compatible releases). `python.yml` implements all ten stages; the self-test covers one
-passing fixture and one failing fixture per gate. Pilot: `journey-analytics` (profile tool). Not yet: workflows for Node and R,
+**v1.2.0** (tag `v1` moves with compatible releases). `python.yml` and `infra.yml` implement all ten stages; the self-test
+covers one passing fixture and one failing fixture per gate for each (except `publish`, which only runs on `main`). Pilot: `journey-analytics` (profile tool). Not yet: workflows for Node and R,
 and a `service` repo publishing to GHCR for real. See [`CHANGELOG.md`](CHANGELOG.md).

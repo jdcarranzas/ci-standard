@@ -1,4 +1,4 @@
-"""Genera los fixtures que deben fallar a partir de `python-tool-ok` (un defecto por gate).
+"""Genera los fixtures que deben fallar a partir de `python-tool-ok` y de `infra-tool-ok` (un defecto por gate).
 
 Uso: python tests/fixtures/make_fixtures.py   (reescribe las carpetas de variantes)
 `expected.json` dice, para cada fixture, el perfil con que se corre y el gate donde debe fallar (null = pasa todo); con
@@ -15,6 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 BASE = HERE / "python-tool-ok"
+INFRA_BASE = HERE / "infra-tool-ok"
 IGNORED = shutil.ignore_patterns(".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".coverage", "coverage.xml")
 SIX_MB = 6 * 1024 * 1024
 OLD_IMAGE = "python:3.7.0-slim@sha256:9d7187226f875b77adb835036936f93718174638132adcdfa1629844a4f26fa2"
@@ -115,6 +116,44 @@ def extra_invalid(root: Path) -> None:
     _regression_writes(root, '{"unknown_key": 1}')
 
 
+def _replace(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert old in text, (path, old)
+    _write(path, text.replace(old, new))
+
+
+def infra_hygiene(root: Path) -> None:
+    _replace(root / "README.md", "## Why\n", "## Reason\n")
+
+
+def infra_format(root: Path) -> None:
+    _append(root / "scripts" / "render.sh", "# trailing blanks \n")
+
+
+def infra_lint(root: Path) -> None:
+    _append(root / "scripts" / "render.sh", "echo $1\n")  # SC2086: unquoted
+
+
+def infra_types(root: Path) -> None:
+    _write(root / "config" / "settings.json", '{"name": "demo", "replicas": 2,}\n')
+
+
+def infra_test(root: Path) -> None:
+    _write(root / "tests" / "want.txt", "replicas:3\n")
+
+
+def infra_regression(root: Path) -> None:
+    _write(root / "expected" / "rendered.txt", "replicas:3\n")
+
+
+def infra_build(root: Path) -> None:
+    _replace(root / "versions.env", "BASE_IMAGE=", "OTHER_IMAGE=")  # build-args names BASE_IMAGE: not in the file
+
+
+def infra_scan(root: Path) -> None:
+    _append(root / ".trivyignore", "CVE-2000-0002\nCVE-2000-0003 exp:2020-01-01\n")  # no date; expired
+
+
 VARIANTS: dict[str, tuple[str, str | None, Callable[[Path], None]]] = {
     "python-tool-secret": ("tool", "hygiene", secret),
     "python-tool-bigfile": ("tool", "hygiene", bigfile),
@@ -128,19 +167,33 @@ VARIANTS: dict[str, tuple[str, str | None, Callable[[Path], None]]] = {
     "python-tool-metrics": ("tool", "metrics", metrics),
     "python-tool-extra-generated": ("tool", None, extra_generated),
     "python-tool-extra-invalid": ("tool", "metrics", extra_invalid),
+    "infra-tool-hygiene": ("tool", "hygiene", infra_hygiene),
+    "infra-tool-format": ("tool", "format", infra_format),
+    "infra-tool-lint": ("tool", "lint", infra_lint),
+    "infra-tool-types": ("tool", "types", infra_types),
+    "infra-tool-test": ("tool", "test", infra_test),
+    "infra-tool-regression": ("tool", "regression", infra_regression),
+    "infra-tool-build": ("tool", "build", infra_build),
+    "infra-tool-scan": ("tool", "scan", infra_scan),
+    "infra-tool-metrics": ("tool", "metrics", metrics),
 }
+# null = the key must be absent. infra-tool-ok: only reports/junit.xml is counted (4 tests, 1 skipped), no coverage.
 CONTRACTS: dict[str, dict[str, object]] = {
     "python-tool-extra-generated": {"extra": {"source": "generated"}},
+    "infra-tool-ok": {"quality": {"tests": 3, "coverage": None}},
 }
 
 
 def build(target_root: Path = HERE) -> dict[str, dict[str, object]]:
-    expected: dict[str, dict[str, object]] = {"python-tool-ok": {"profile": "tool", "fails_at": None}}
+    expected: dict[str, dict[str, object]] = {
+        "python-tool-ok": {"profile": "tool", "fails_at": None},
+        "infra-tool-ok": {"profile": "tool", "fails_at": None, "contract": CONTRACTS["infra-tool-ok"]},
+    }
     for name, (profile, gate, apply) in VARIANTS.items():
         target = target_root / name
         if target.exists():
             shutil.rmtree(target)
-        shutil.copytree(BASE, target, ignore=IGNORED)
+        shutil.copytree(INFRA_BASE if name.startswith("infra-") else BASE, target, ignore=IGNORED)
         apply(target)
         expected[name] = {"profile": profile, "fails_at": gate}
         if name in CONTRACTS:

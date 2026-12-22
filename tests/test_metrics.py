@@ -103,3 +103,34 @@ def test_invalid_extra_fails_with_clear_message(
     assert metrics.main(args(tmp_path, "--extra-generated", str(generated))) == 1
     out = capsys.readouterr().out
     assert "::error::portfolio-metrics:" in out and message in out
+
+
+MERGED = (
+    '<testsuites><testsuite name="a" tests="2" skipped="0"><testcase name="x"/><testcase name="y"/></testsuite>'
+    '<testsuite name="b" tests="2"><testcase name="z"/><testcase name="k"><skipped message="expected"/></testcase>'
+    "</testsuite></testsuites>"
+)
+
+
+def test_several_junit_files_are_summed(tmp_path: Path) -> None:
+    (tmp_path / "one.xml").write_text(JUNIT, encoding="utf-8")
+    (tmp_path / "two.xml").write_text(MERGED, encoding="utf-8")
+    junits = [tmp_path / "one.xml", tmp_path / "two.xml", tmp_path / "missing.xml"]
+    assert metrics.tests_quality(junits, exclude_skipped=False) == 9
+    assert metrics.tests_quality([tmp_path / "missing.xml"], exclude_skipped=False) is None
+
+
+def test_skipped_are_reported_and_left_out_only_when_asked(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The merged report alone (infra.yml default): 4 tests, 1 skipped, read from <skipped/> (no attribute)."""
+    (tmp_path / "junit.xml").write_text(MERGED, encoding="utf-8")
+    assert metrics.count_skipped(tmp_path / "junit.xml") == 1
+    assert metrics.tests_quality([tmp_path / "junit.xml"], exclude_skipped=True) == 3
+    assert "4 tests in 1 file(s); 1 skipped or expected failures (not counted" in capsys.readouterr().out
+    assert metrics.tests_quality([tmp_path / "junit.xml"], exclude_skipped=False) == 4
+
+
+def test_python_contract_is_unchanged_with_one_junit(tmp_path: Path) -> None:
+    """python.yml: one --junit, no --exclude-skipped. quality.tests is the total, skipped included, as in v1.1.0."""
+    argv = args(tmp_path)
+    (tmp_path / "junit.xml").write_text(MERGED, encoding="utf-8")
+    assert metrics.build_metrics(metrics.parse_args(argv))["quality"]["tests"] == 4

@@ -3,10 +3,13 @@
 Usage (from the `metrics` job):
   python metrics.py --repo OWNER/REPO --commit SHA --profile tool --standard-version v1 \
       --gates '{"lint": "pass", "types": "pass", "regression": "pass", "scan": "warn"}' \
-      [--junit junit.xml] [--coverage coverage.xml] [--image-ref REF --image-digest sha256:... --image-size-mb 52.1] \
+      [--junit junit.xml ...] [--exclude-skipped] [--coverage coverage.xml] \
+      [--image-ref REF --image-digest sha256:... --image-size-mb 52.1] \
       [--extra metrics.extra.json] [--extra-generated generated/metrics.extra.json] --out portfolio-metrics.json
 `--extra` is the file versioned in the repo; `--extra-generated` is the one `just regression` wrote in this run
 (artifact `metrics-extra`). The generated one wins.
+`--junit` can be repeated: the tests of every file are added up. With `--exclude-skipped` (infra.yml), skipped tests
+(expected failures) are left out of `quality.tests`; the log always reports them.
 Exit 1 if the extra file is invalid or the result does not validate against the schema.
 """
 
@@ -28,10 +31,30 @@ EXTRA_KEYS = {"evals", "graph", "extra"}
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
-def count_tests(junit: Path) -> int:
+def _suites(junit: Path) -> list[ET.Element]:
     root = ET.parse(junit).getroot()
-    suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
-    return sum(int(s.get("tests", 0)) for s in suites)
+    return [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+
+
+def count_tests(junit: Path) -> int:
+    return sum(int(s.get("tests", 0)) for s in _suites(junit))
+
+
+def count_skipped(junit: Path) -> int:
+    """The suite's `skipped` attribute, or its <testcase><skipped/> elements when the attribute is missing."""
+    return sum(int(s.get("skipped", len(s.findall("testcase/skipped")))) for s in _suites(junit))
+
+
+def tests_quality(junits: list[Path], exclude_skipped: bool) -> int | None:
+    files = [j for j in junits if j.is_file()]
+    if not files:
+        return None
+    total = sum(count_tests(j) for j in files)
+    skipped = sum(count_skipped(j) for j in files)
+    counted = total - skipped if exclude_skipped else total
+    note = "not counted in quality.tests" if exclude_skipped else "counted in quality.tests"
+    print(f"JUnit: {total} tests in {len(files)} file(s); {skipped} skipped or expected failures ({note})")
+    return counted
 
 
 def coverage_rate(coverage: Path) -> float:
@@ -74,8 +97,9 @@ def read_extra(path: Path | None) -> dict[str, Any]:
 def build_metrics(args: argparse.Namespace) -> dict[str, Any]:
     gates = json.loads(args.gates or "{}")
     quality: dict[str, Any] = {name: gate(gates.get(name)) for name in GATES}
-    if args.junit and Path(args.junit).is_file():
-        quality["tests"] = count_tests(Path(args.junit))
+    tests = tests_quality([Path(j) for j in args.junit or []], args.exclude_skipped)
+    if tests is not None:
+        quality["tests"] = tests
     if args.coverage and Path(args.coverage).is_file():
         quality["coverage"] = coverage_rate(Path(args.coverage))
     metrics: dict[str, Any] = {
@@ -111,7 +135,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     for name in ("--repo", "--commit", "--profile", "--out"):
         parser.add_argument(name, required=True)
-    for name in ("--standard-version", "--gates", "--junit", "--coverage", "--image-ref", "--image-digest",
+    parser.add_argument("--junit", action="append")
+    parser.add_argument("--exclude-skipped", action="store_true")
+    for name in ("--standard-version", "--gates", "--coverage", "--image-ref", "--image-digest",
                  "--image-size-mb", "--extra", "--extra-generated", "--generated-at"):  # fmt: skip
         parser.add_argument(name)
     return parser.parse_args(argv)

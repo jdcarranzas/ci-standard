@@ -1,9 +1,10 @@
 """Self-test: checks that each fixture passed or failed exactly at the expected gate.
 
 Reads the `needs` context of the self-test workflow (env NEEDS, JSON) and tests/fixtures/expected.json.
-Each self-test job id is the fixture name without the `python-tool-` / `python-service-` prefix.
-A fixture with `contract` must also have those keys in its portfolio-metrics.json, read from the folder in env CONTRACTS
-(download-artifact with pattern `portfolio-metrics-*`: one subfolder per artifact).
+Each self-test job id is the fixture name without the `python-tool-` / `python-service-` prefix; for
+`infra-tool-<x>` it is `infra-<x>`. A fixture with `contract` must also have those keys in its portfolio-metrics.json,
+read from the folder in env CONTRACTS (download-artifact with pattern `portfolio-metrics-*`: one subfolder per
+artifact). Nested objects are compared key by key and `null` means the key must be absent.
 """
 
 from __future__ import annotations
@@ -21,7 +22,14 @@ FIXTURES_DIR = "tests/fixtures/"
 
 
 def job_id(fixture: str) -> str:
-    return fixture.split("-", 2)[2]
+    rest = fixture.split("-", 2)[2]
+    return f"infra-{rest}" if fixture.startswith("infra-") else rest
+
+
+def matches(actual: object, want: object) -> bool:
+    if isinstance(want, dict):
+        return isinstance(actual, dict) and all(matches(actual.get(k), v) for k, v in want.items())
+    return actual == want
 
 
 def check_fixture(fixture: str, expected_gate: str | None, job: dict[str, object]) -> list[str]:
@@ -54,7 +62,7 @@ def check_contract(fixture: str, want: dict[str, object], contracts: Path | None
         return [f"{fixture}: no portfolio-metrics.json to check ({path})"]
     data = json.loads(path.read_text(encoding="utf-8"))
     return [f"{fixture}: contract {key} = {data.get(key)!r}, expected {value!r}" for key, value in want.items()
-            if data.get(key) != value]  # fmt: skip
+            if not matches(data.get(key), value)]  # fmt: skip
 
 
 def verify(
