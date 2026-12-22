@@ -4,6 +4,35 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · Versiona
 
 ## [Unreleased]
 
+## [1.2.0] - pendiente (se publica tras el piloto en keycloak-e2e)
+
+Compatible: `python.yml` no cambia y el contrato de un repo de Python sale igual que con 1.1.0.
+
+### Added
+- **`infra.yml`** (CS-09), workflow reutilizable para repos de infraestructura con los mismos 10 jobs. `format`, `lint`,
+  `types`, `test` y `regression` corren la receta del mismo nombre del `justfile`; `hygiene` y `publish` son copia exacta de
+  `python.yml`, y `build`, `scan` y `metrics` difieren solo en:
+  - `build`: inputs `build-context`, `dockerfile`, `build-args-file` y `build-args` (solo las claves nombradas; una que falta
+    hace fallar `build` con su nombre).
+  - `test` y `metrics`: `quality.tests` suma los JUnit de `junit-files` (default `reports/junit.xml`, para no contar dos veces
+    un reporte unido y sus partes); los `skipped` se informan y no cuentan; sin `quality.coverage`.
+  - `scan`: lee el `.trivyignore` del repo; una excepción sin `exp:AAAA-MM-DD` o vencida hace fallar `scan` en cualquier perfil
+    (`scripts/check_trivyignore.py`).
+- `metrics.py`: `--junit` se puede repetir y `--exclude-skipped` (solo lo usa `infra.yml`); el log informa tests y skipped.
+  Con un solo `--junit` y sin la opción, el resultado es el de 1.1.0 (comprobado con los 13 fixtures de Python).
+- Fixtures `infra-tool-ok` (contrato con `quality.tests = 3` del reporte unido y sin `coverage`) y uno que falla por gate:
+  `hygiene`, `format`, `lint`, `types`, `test`, `regression`, `build` (clave ausente en `versions.env`), `scan` (excepciones
+  sin fecha y vencida) y `metrics`. `verify_self_test.py` compara contratos anidados (`null` = ausente).
+- `tests/test_workflows.py`: mismos nombres de job, `hygiene` y `publish` idénticos, mismos SHA de acciones y permisos mínimos.
+
+### Changed
+- `STANDARD.md` §2: "Keycloak plataforma" y "Keycloak verificación" pasan a ser `keycloak-e2e` (service). §3 explica
+  `infra.yml` y la regla de `.trivyignore`.
+
+### Pendiente
+- `python.yml` sigue sin leer `.trivyignore` (su `scan` no hace checkout); no se cambió para no alterar su comportamiento.
+- `publish` de `infra.yml` sin fixture: solo corre en `main` o tags (igual que en `python.yml`); lo cubre la copia exacta.
+
 ## [1.1.0] - 2026-12-10
 
 Compatible: un repo sin `metrics.extra.json`, o con uno versionado, obtiene el mismo contrato que con 1.0.1.

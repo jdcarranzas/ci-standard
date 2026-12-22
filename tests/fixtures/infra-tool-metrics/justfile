@@ -1,0 +1,18 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# No trailing whitespace in scripts and config.
+format:
+    ! grep -rnE '[[:blank:]]+$' scripts config
+
+lint:
+    shellcheck scripts/*.sh
+
+# The config must be valid JSON.
+types:
+    python3 -m json.tool config/settings.json > /dev/null
+
+test:
+    bash scripts/test.sh
+
+regression:
+    bash scripts/render.sh config/settings.json | diff expected/rendered.txt -

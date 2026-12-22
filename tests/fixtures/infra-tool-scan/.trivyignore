@@ -1,0 +1,4 @@
+# Every exception needs a review date in Trivy's syntax. The far date keeps the self-test stable; real repos review sooner.
+CVE-2000-0001 exp:2099-12-31
+CVE-2000-0002
+CVE-2000-0003 exp:2020-01-01
