@@ -4,7 +4,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · Versiona
 
 ## [Unreleased]
 
-## [1.2.0] - pendiente (se publica tras el piloto en keycloak-e2e)
+## [1.2.0] - 2026-12-22
 
 Compatible: `python.yml` no cambia y el contrato de un repo de Python sale igual que con 1.1.0.
 
@@ -32,6 +32,18 @@ Compatible: `python.yml` no cambia y el contrato de un repo de Python sale igual
 ### Pendiente
 - `python.yml` sigue sin leer `.trivyignore` (su `scan` no hace checkout); no se cambió para no alterar su comportamiento.
 - `publish` de `infra.yml` sin fixture: solo corre en `main` o tags (igual que en `python.yml`); lo cubre la copia exacta.
+  El piloto tampoco lo ejercitó: correrá por primera vez al fusionar KC-07 en `keycloak-e2e`.
+
+### Aprendido en el piloto (`keycloak-e2e`, KC-07, perfil service)
+- Los gates 1–8 y `metrics` pasaron sin cambiar `infra.yml` ([run](https://github.com/jdcarranzas/keycloak-e2e/actions/runs/51051675648),
+  unos 16 min). El contrato trae `image`, `extra` y `quality.tests` = 45: 46 casos menos un fallo esperado.
+- El CI frena un cambio roto: con el umbral de una alerta alterado falló `test` y no corrieron `regression`, `build`, `scan` ni
+  `publish` ([run](https://github.com/jdcarranzas/keycloak-e2e/actions/runs/51051687676)).
+- **Los jobs no comparten disco, tampoco para `just regression`:** si lee un reporte que escribió `just test`, en local funciona y
+  en CI no lo encuentra. El piloto habría publicado un 0 falso en `extra`; lo que falta se omite, no se reporta como 0.
+- En un PR, `commit` del contrato es el merge temporal de GitHub e `image` es la imagen local del runner; la referencia de GHCR
+  solo aparece cuando corre `publish`.
+- `scan` solo informa CVE críticas con corrección. Un repo que publicaba el reporte completo de Trivy lo pierde al migrar.
 
 ## [1.1.0] - 2026-12-10
 
